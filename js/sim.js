@@ -91,11 +91,12 @@ window.SAX = window.SAX || {};
     const path = buildPath(sc);
     Object.assign(S, {
       t: 0, path: path.pts, sw: path.sw, sp: path.sp, wp: 0,
-      d: { x: HOME.x, y: HOME.y, h: 0, state: 'takeoff', alt: 0, loiter: 0, dropped: false, v: 0 },
+      d: { x: HOME.x, y: HOME.y, h: 0, state: 'idle', alt: 0, loiter: 0, dropped: false, v: 0, prev: null },
       batWh: 444 * 0.8, nav: S.gps ? 'gnss' : 'slam', anchor: { x: HOME.x, y: HOME.y }, flown: 0, err: { x: 0, y: 0 }, errDir: rnd() * 6.28,
       reanchor: 0, link: 'wifi', below: 0, sample: 0, lost: 0, rssi: -40, loraQ: [], loraBusy: 0,
       surv: [], hot: features.hot.map(h => Object.assign({ seen: 0 }, h)), pins: [], heatOnly: [], log: [],
-      cnt: { mav: 0, ws: 0, wifiP: 0, loraP: 0, merge: 0, det: 0, fa: 0, bytes: 0 }, trail: [], done: false, rtlWhy: ''
+      cnt: { mav: 0, ws: 0, wifiP: 0, loraP: 0, merge: 0, det: 0, fa: 0, bytes: 0 }, trail: [], done: false, rtlWhy: '',
+      pk: [], con: [], notif: [], seq: 0, series: { rssi: [], lrssi: [], bat: [], cpu: [], temp: [] }, pf: 0, pfI: 0, secT: 0, cpu: 12, temp: 42, lrssi: -40
     });
     seed = 999 + Object.keys(SAX.SCEN).indexOf(S.scen) * 31;
     const H = features.houses;
@@ -111,7 +112,9 @@ window.SAX = window.SAX || {};
     log('sys', `Mission loaded: ${sc.name}. Strip spacing ${path.sp.toFixed(1)} m from LWIR swath ${path.sw.toFixed(1)} m at ${sc.alt} m.`);
     SAX.drawPhysicsFor && SAX.drawPhysicsFor(S.scen);
   }
-  function log(kind, msg) { const ts = fmtT(S.t || 0); S.log.unshift({ kind, msg: `${ts}  ${msg}` }); if (S.log.length > 60) S.log.pop(); }
+  const LV = { sys: ['INFO', 'mission'], nav: ['WARN', 'nav'], link: ['WARN', 'link'], srv: ['INFO', 'api'], det: ['INFO', 'ai'], act: ['INFO', 'cmd'], alert: ['ERROR', 'failsafe'], pre: ['INFO', 'preflight'] };
+  function con(lvl, src, msg) { S.con.push({ t: S.t || 0, lvl, src, msg }); if (S.con.length > 400) S.con.splice(0, S.con.length - 400); }
+  function log(kind, msg) { const ts = fmtT(S.t || 0); S.log.unshift({ kind, msg: `${ts}  ${msg}` }); if (S.log.length > 60) S.log.pop(); const l = LV[kind] || ['INFO', kind]; con(l[0], l[1], msg); }
   const fmtT = t => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 
   /* ---------------- physics hooks ---------------- */
@@ -129,7 +132,10 @@ window.SAX = window.SAX || {};
   /* ---------------- step ---------------- */
   function step(dt) {
     const sc = SAX.SCEN[S.scen], d = S.d;
+    if (d.state === 'idle') return;
     S.t += dt;
+    if (d.state === 'preflight') { preflight(dt); return; }
+    periodic(dt);
     // --- navigation: GNSS vs anchored SLAM ---
     if (!S.gps && S.nav === 'gnss') { S.nav = 'slam'; S.anchor = { x: d.x, y: d.y }; S.flown = 0; log('nav', `GNSS lost (HDOP>5). Last fix latched as ENU anchor. ORB-SLAM3 is now primary.`); }
     if (S.gps && S.nav === 'slam') { S.reanchor += dt; if (S.reanchor > 3) { S.nav = 'gnss'; S.reanchor = 0; log('nav', `GNSS back (HDOP<2). EKF3 blended SLAM with fix over 1.5 s; drift ${Math.hypot(S.err.x, S.err.y).toFixed(1)} m → 0, new anchor set.`); } }
@@ -163,6 +169,7 @@ window.SAX = window.SAX || {};
     if (d.state === 'takeoff') { d.alt += dt * 3; if (d.alt >= sc.alt) { d.alt = sc.alt; d.state = 'survey'; log('nav', `Reached ${sc.alt} m AGL. Starting ${sc.pattern.toLowerCase()}.`); } }
     else if (d.state === 'survey') { tgt = S.path[S.wp]; if (!tgt) { d.state = 'rtl'; S.rtlWhy = 'Survey complete'; log('sys', 'Search pattern complete → return to launch.'); } }
     else if (d.state === 'loiter') { d.loiter -= dt; if (d.loiter <= 0) d.state = 'survey'; }
+    else if (d.state === 'hold') { /* position hold on operator request */ }
     else if (d.state === 'rtl') { tgt = HOME; d.alt += (40 - d.alt) * Math.min(1, dt); }
     if (tgt) {
       const dx = tgt.x - d.x, dy = tgt.y - d.y, L = Math.hypot(dx, dy), mv = spd * dt;
@@ -173,6 +180,79 @@ window.SAX = window.SAX || {};
     }
     if (d.state === 'survey' || d.state === 'loiter') detect(dt);
   }
+
+  /* ---------------- pre-flight, periodic server traffic, commands ---------------- */
+  function preflight(dt) {
+    const sc = SAX.SCEN[S.scen], pw = power(), L = PRE();
+    S.pf += dt;
+    while (S.pfI < L.length && S.pf >= L[S.pfI][0]) { const it = L[S.pfI++]; con(it[1], 'preflight', it[2]); }
+    if (S.pfI >= L.length && S.pf > L[L.length - 1][0] + 0.6) { S.d.state = 'takeoff'; log('sys', `Armed. Climbing to ${sc.alt} m AGL (${(pw.P).toFixed(0)} W hover estimate).`); }
+  }
+  function PRE() {
+    if (S._pre) return S._pre;
+    const sc = SAX.SCEN[S.scen], pw = power(), len = S.path.reduce((a, p, i) => i ? a + dist(p, S.path[i - 1]) : a, 0), end = 444 * 0.8 / pw.P * 60;
+    const w = S.wifi ? wifiRssi(1) : null;
+    S._pre = [
+      [0.4, 'INFO', 'MAVLink HEARTBEAT sysid=1 compid=1 · ArduCopter 4.x · TELEM2 921600 baud'],
+      [1.0, 'INFO', 'EKF3 healthy · IMU0/IMU1 consistent · compass ok · baro 1 hPa noise'],
+      [1.6, S.gps ? 'INFO' : 'WARN', S.gps ? 'GNSS: RTK FIXED · HDOP 0.7 · 18 sats · origin set at launch' : 'GNSS: NO FIX → launch point stored as ENU anchor, mission starts on anchored SLAM'],
+      [2.2, 'INFO', `Battery: 2× 6S 10 Ah in parallel · 25.1 V · 444 Wh (usable ${(444 * 0.8).toFixed(0)} Wh)`],
+      [2.9, 'INFO', 'RealSense D435i: USB 3.2 · depth 848×480@30 · RGB 1280×720@30 · IMU 200 Hz'],
+      [3.5, 'INFO', 'Waveshare LWIR: /dev/video2 · 160×120 @ 9 FPS · shutter calibration done'],
+      [4.1, 'INFO', 'YOLOv8n INT8 (NCNN) loaded · warm-up 66 ms/frame on Cortex-A76'],
+      [4.7, 'INFO', 'ORB-SLAM3 RGB-D initialised · 1000 ORB features · map 0 keyframes'],
+      [5.3, S.lora ? 'INFO' : 'WARN', S.lora ? 'LoRa RYLR998: AT+PARAMETER=9,7,1,8 (SF9/BW125/CR4/5) · ping ground node OK · RSSI −41 dBm' : 'LoRa: no reply from ground node — fallback link unavailable'],
+      [5.9, S.wifi ? 'INFO' : 'WARN', S.wifi ? `Wi-Fi: associated to ground AP · RSSI ${w.toFixed(0)} dBm · RTSP ready` : 'Wi-Fi: not associated — telemetry will use LoRa only'],
+      [6.5, 'INFO', `Mission uploaded: ${S.path.length} waypoints · ${(len / 1000).toFixed(2)} km · ~${(len / sc.speed / 60).toFixed(0)} min (endurance ${end.toFixed(0)} min)`],
+      [7.1, 'INFO', 'Geofence loaded · RTL altitude 40 m · ground heartbeat mirrored on LoRa'],
+      [7.8, 'INFO', 'Arming checks passed · ARMING motors (DSHOT300)']
+    ];
+    return S._pre;
+  }
+  function periodic(dt) {
+    S.secT += dt;
+    if (S.secT < 1) return;
+    S.secT -= 1;
+    const d = S.d, wifiUp = S.link === 'wifi' && S.rssi > -90, sec = Math.floor(S.t), sc = SAX.SCEN[S.scen];
+    const busy = d.state === 'survey' || d.state === 'loiter';
+    S.cpu = clamp(16 + (busy ? 48 : 8) + (wifiUp ? 12 : 0) + (rnd() - 0.5) * 8, 5, 99);
+    S.temp = S.temp + ((42 + S.cpu * 0.32 + (sc.amb - 25) * 0.5) - S.temp) * 0.08;
+    const dh = Math.max(1, dist(d, HOME)); S.lrssi = 22 + 5.5 + 2.15 - 31.2 - 27 * Math.log10(dh);
+    const push = (k, v) => { S.series[k].push(v); if (S.series[k].length > 180) S.series[k].shift(); };
+    push('rssi', S.wifi ? S.rssi : -100); push('lrssi', S.lora ? S.lrssi : -140); push('bat', clamp(S.batWh / (444 * 0.8) * 100, 0, 100)); push('cpu', S.cpu); push('temp', S.temp);
+    if (wifiUp && sec % 2 === 0) con('INFO', 'ws', `/ws/telemetry → 2 clients · pos, alt ${d.alt.toFixed(0)} m, batt ${(S.batWh / 3.552).toFixed(0)} %, ${S.nav.toUpperCase()} (186 B)`);
+    if (wifiUp && sec % 5 === 0) con('DEBUG', 'mavlink', `HEARTBEAT · mode ${{ takeoff: 'GUIDED', survey: 'AUTO', loiter: 'LOITER', rtl: 'RTL', hold: 'BRAKE', landed: 'LAND' }[d.state] || 'AUTO'} · armed ${d.state === 'landed' ? 0 : 1} · VISION_POSITION_ESTIMATE 30 Hz`);
+    if (wifiUp && sec % 10 === 0) con('INFO', 'rtsp', `/live · H.264 1280×720 · ${(1.4 + rnd() * 0.6).toFixed(1)} Mb/s · ${SAX.ui.thermal ? 'LWIR' : 'RGB'} stream`);
+    if (!wifiUp && S.lora && sec % 5 === 0) { const b = 12; con('INFO', 'lora', `← heartbeat ${b} B · ${(P.toa(b) * 1000).toFixed(0)} ms on air · RSSI ${S.lrssi.toFixed(0)} dBm · SNR ${(8 + (rnd() - 0.5) * 3).toFixed(1)} dB`); S.cnt.bytes += b; }
+    if (!wifiUp && !S.lora && sec % 5 === 0) con('WARN', 'link', `No heartbeat from drone for ${S.lost.toFixed(0)} s (RTL at 60 s)`);
+  }
+  // CRC-16/CCITT-FALSE
+  function crc16(bytes) { let c = 0xffff; for (const b of bytes) { c ^= b << 8; for (let i = 0; i < 8; i++) c = (c & 0x8000) ? ((c << 1) ^ 0x1021) & 0xffff : (c << 1) & 0xffff; } return c; }
+  function encode(pk, ll) {
+    const d = S.d, bat = Math.round(clamp(S.batWh / (444 * 0.8) * 100, 0, 100)), types = Object.keys(SAX.SURV_TYPES);
+    const st = S.surv[pk.sid - 1] ? types.indexOf(S.surv[pk.sid - 1].type) : 0;
+    const flags = (pk.nav === 'slam' ? 1 : 0) | ((S.link === 'wifi' ? 0 : 1) << 1) | ((pk.pr === 'CRITICAL' ? 1 : 0) << 2) | ((pk.conf === 'RGB + LWIR' ? 1 : 0) << 3);
+    const F = [['type', 1, 0x02, '0x02 survivor'], ['seq', 2, S.seq & 0xffff, String(S.seq)], ['lat', 4, Math.round(ll.lat * 1e7), ll.lat.toFixed(7) + '°'], ['lon', 4, Math.round(ll.lon * 1e7), ll.lon.toFixed(7) + '°'],
+      ['alt', 2, Math.round(d.alt * 10), d.alt.toFixed(1) + ' m'], ['batt', 1, bat, bat + ' %'], ['flags', 1, flags, `nav=${pk.nav === 'slam' ? 'SLAM' : 'GNSS'} link=${S.link === 'wifi' ? 'WiFi' : 'LoRa'} prio=${pk.pr === 'CRITICAL' ? 1 : 0} conf=${pk.conf === 'RGB + LWIR' ? 2 : 1}`],
+      ['acc', 2, Math.min(65535, Math.round(pk.unc * 10)), '±' + pk.unc.toFixed(1) + ' m'], ['class', 1, st, SAX.SURV_TYPES[types[st]].label], ['time', 4, Math.floor(S.t), fmtT(S.t)]];
+    const bytes = [];
+    F.forEach(f => { let v = f[2]; if (v < 0) v = (v + 2 ** (8 * f[1])); for (let i = f[1] - 1; i >= 0; i--) bytes.push(Math.floor(v / 2 ** (8 * i)) & 0xff); });
+    const c = crc16(bytes); bytes.push(c >> 8, c & 0xff); F.push(['crc16', 2, c, '0x' + c.toString(16).padStart(4, '0') + ' ok']);
+    return { bytes, fields: F };
+  }
+  const cmd = (name, arg) => {
+    const d = S.d, wifiUp = S.link === 'wifi' && S.rssi > -90, via = wifiUp ? 'MAVLink over Wi-Fi' : S.lora ? 'LoRa command (6 B)' : null;
+    con('INFO', 'ws', `← app command {"cmd":"${name}"${arg ? `,"id":"P${arg}"` : ''}}`);
+    const fly = { start: 1, rtl: 1, pause: 1, resume: 1, drop: 1 };
+    if (fly[name] && name !== 'start' && !via) { con('WARN', 'cmd', `No link to drone — "${name}" queued until a link returns`); return; }
+    if (name === 'start') { if (d.state === 'idle') { d.state = 'preflight'; S.pf = 0; S.pfI = 0; S._pre = null; con('INFO', 'mission', `Mission start requested · ${SAX.SCEN[S.scen].name} · pre-flight checks`); } }
+    else if (name === 'rtl') { if (d.state !== 'landed' && d.state !== 'idle') { d.state = 'rtl'; S.rtlWhy = 'Operator RTL'; con('INFO', 'mavlink', `→ COMMAND_LONG MAV_CMD_NAV_RETURN_TO_LAUNCH via ${via} · ACK ACCEPTED`); } }
+    else if (name === 'pause') { if (d.state === 'survey' || d.state === 'loiter') { d.prev = 'survey'; d.state = 'hold'; con('INFO', 'mavlink', `→ MAV_CMD_DO_PAUSE_CONTINUE (pause) via ${via} · ACK ACCEPTED`); } }
+    else if (name === 'resume') { if (d.state === 'hold') { d.state = d.prev || 'survey'; con('INFO', 'mavlink', `→ MAV_CMD_DO_PAUSE_CONTINUE (continue) via ${via} · ACK ACCEPTED`); } }
+    else if (name === 'drop') { if (!d.dropped && d.alt > 1) { d.dropped = true; log('act', `Operator release: servo PWM 2 ms → hook open, ${S.payload} g aid kit dropped.`); } }
+    else if (name === 'voice') { con('INFO', 'audio', `Push-to-talk: operator voice → Opus 32 kb/s over Wi-Fi → drone speaker (95 dB) · mic return channel open`); }
+    else if (name === 'dispatch' || name === 'rescued') { const p = S.pins.find(q => q.no === arg); if (p) { p.status = name === 'dispatch' ? 'assigned' : 'rescued'; con('INFO', 'api', `PATCH /api/survivors/P${arg} {"status":"${p.status}"} 200 OK → broadcast to 2 clients`); } }
+  };
 
   /* ---------------- detection (physics-based) ---------------- */
   function inFoot(p, fov) { const d = S.d, fw = P.foot(d.alt, fov.hfov) / 2, fh = P.foot(d.alt, fov.vfov) / 2; const dx = p.x - d.x, dy = p.y - d.y, c = Math.cos(-d.h), s = Math.sin(-d.h); const u = dx * c - dy * s, v = dx * s + dy * c; return Math.abs(v) < fw && Math.abs(u) < fh; }
@@ -217,12 +297,20 @@ window.SAX = window.SAX || {};
   }
   function deliver(pk, via) {
     if (via === 'wifi') S.cnt.wifiP++; else S.cnt.loraP++;
-    S.cnt.bytes += pk.bytes;
+    S.cnt.bytes += pk.bytes; S.seq++;
+    const llp = P.enuToLL(SITES[S.scen][0], SITES[S.scen][1], pk.est.x - HOME.x, HOME.y - pk.est.y), enc = encode(pk, llp);
+    const rec = { t: S.t, via, bytes: enc.bytes, fields: enc.fields, seq: S.seq, toa: P.toa(24), rssi: via === 'lora' ? S.lrssi : S.rssi };
+    S.pk.unshift(rec); if (S.pk.length > 40) S.pk.pop();
     // server: spatial dedup within 3 m (patent) — drift can make the same person look like two
     const near = S.pins.find(p => Math.hypot(p.est.x - pk.est.x, p.est.y - pk.est.y) < 3);
-    if (near) { near.n++; near.unc = Math.min(near.unc, pk.unc); if (pk.conf === 'RGB + LWIR') near.conf = pk.conf; S.cnt.merge++; log('srv', `Dedup: report ${pk.sid}#${S.surv[pk.sid - 1].reports} merged into pin P${near.no} (< 3 m).`); return; }
+    if (via === 'lora') con('INFO', 'lora', `← 24 B seq=${S.seq} · ${(rec.toa * 1000).toFixed(0)} ms on air · RSSI ${S.lrssi.toFixed(0)} dBm · CRC ok`);
+    if (near) { near.n++; near.unc = Math.min(near.unc, pk.unc); if (pk.conf === 'RGB + LWIR') near.conf = pk.conf; S.cnt.merge++; rec.pin = near.no; rec.merged = true; con('INFO', 'api', `POST /api/survivors 200 OK · merged into P${near.no} (${Math.hypot(near.est.x - pk.est.x, near.est.y - pk.est.y).toFixed(1)} m < 3 m)`); log('srv', `Dedup: report ${pk.sid}#${S.surv[pk.sid - 1].reports} merged into pin P${near.no} (< 3 m).`); return; }
     const no = S.pins.length + 1;
-    S.pins.push(Object.assign({ no, via, n: 1, at: S.t }, pk));
+    rec.pin = no;
+    S.pins.push(Object.assign({ no, via, n: 1, at: S.t, status: 'new', ll: llp }, pk));
+    S.notif.push({ no, pr: pk.pr, type: pk.type, conf: pk.conf, unc: pk.unc, t: S.t });
+    rec.json = { type: 'survivor', id: 'P' + no, lat: +llp.lat.toFixed(7), lon: +llp.lon.toFixed(7), acc_m: +pk.unc.toFixed(1), priority: pk.pr, confirm: pk.conf.replace(' + ', '+'), class: pk.type, via, nav: pk.nav.toUpperCase(), drone: 'SAADAXA-01', t: fmtT(S.t) };
+    con('INFO', 'api', `POST /api/survivors 201 Created · P${no} ${pk.pr} · ws broadcast → 2 clients`);
     const ll = P.enuToLL(SITES[S.scen][0], SITES[S.scen][1], pk.est.x - HOME.x, HOME.y - pk.est.y);
     log('srv', `Pin P${no} via ${via === 'wifi' ? 'Wi-Fi' : 'LoRa (' + (P.toa(pk.bytes) * 1000).toFixed(0) + ' ms on air)'}: ${ll.lat.toFixed(6)}, ${ll.lon.toFixed(6)} ±${pk.unc.toFixed(1)} m, ${pk.pr}. Pushed to app.`);
   }
@@ -231,7 +319,7 @@ window.SAX = window.SAX || {};
   const map = $('mapc'), mc = map.getContext('2d');
   function drawMap(ctx, W, H, opt) {
     const k = Math.min(W / WX, H / WY), ox = (W - WX * k) / 2, oy = (H - WY * k) / 2, X = x => ox + x * k, Y = y => oy + y * k;
-    ctx.clearRect(0, 0, W, H); ctx.drawImage(terrain, ox, oy, WX * k, WY * k);
+    ctx.fillStyle = '#0c1013'; ctx.fillRect(0, 0, W, H); ctx.drawImage(terrain, ox, oy, WX * k, WY * k);
     const d = S.d;
     if (!opt.mini) {
       // Wi-Fi −75 dBm contour (where the link switches)
@@ -291,30 +379,17 @@ window.SAX = window.SAX || {};
     const pw = S.pw || power();
     const endMin = S.batWh / pw.P * 60;
     const set = (id, v) => { const e = $(id); if (e && e.textContent !== v) e.textContent = v; };
-    set('st-time', fmtT(S.t)); set('st-state', { takeoff: 'Take-off', survey: 'Searching', loiter: 'Hover over target', rtl: 'Return to launch', landed: 'Landed' }[d.state]);
+    set('st-time', fmtT(S.t)); set('st-state', { idle: 'Ready — press Start', preflight: 'Pre-flight checks', takeoff: 'Take-off', survey: 'Searching', loiter: 'Hover over target', hold: 'Paused (hold)', rtl: 'Return to launch', landed: 'Landed' }[d.state]);
     set('st-nav', S.nav === 'gnss' ? 'GNSS (RTK)' : `Anchored SLAM · drift ${Math.hypot(S.err.x, S.err.y).toFixed(1)} m`);
     set('st-link', wifiUp ? `Wi-Fi ${S.rssi.toFixed(0)} dBm` : S.lora ? `LoRa ${S.loraQ.length ? '(' + S.loraQ.length + ' queued)' : ''}` : `No link ${S.lost.toFixed(0)} s / 60`);
     set('st-bat', `${bat.toFixed(0)} % · ${endMin.toFixed(0)} min left`); set('st-pow', `${pw.P.toFixed(0)} W at ${pw.m.toFixed(2)} kg`);
     set('st-found', `${S.pins.length} pins · ${S.surv.filter(s => s.found).length}/${S.surv.length} people`); set('ap-np', `${S.pins.length} pins · ${S.heatOnly.length} heat-only`);
     $('st-link').className = 'v ' + (wifiUp ? 'ok' : S.lora ? 'warn' : 'bad'); $('st-nav').className = 'v ' + (S.nav === 'gnss' ? 'ok' : 'warn');
-    // server twin
-    set('sv-mav', Math.floor(S.cnt.mav).toLocaleString()); set('sv-ws', Math.floor(S.cnt.ws).toLocaleString());
-    set('sv-wifi', S.cnt.wifiP); set('sv-lora', S.cnt.loraP); set('sv-merge', S.cnt.merge); set('sv-pins', S.pins.length);
-    set('sv-heat', S.heatOnly.length); set('sv-bytes', S.cnt.bytes + ' B');
-    $('sv-m-mav').className = 'mod ' + (wifiUp ? 'on' : 'off'); $('sv-m-lora').className = 'mod ' + (S.lora && !wifiUp ? 'on' : S.lora ? 'standby' : 'off'); $('sv-m-rtsp').className = 'mod ' + (wifiUp ? 'on' : 'off');
-    const lg = S.log.slice(0, 9).map(l => `<li class="${l.kind}">${esc(l.msg)}</li>`).join('');
-    if ($('sv-log').dataset.h !== lg) { $('sv-log').innerHTML = lg; $('sv-log').dataset.h = lg; }
-    // app twin
-    set('ap-ll', `${ll.lat.toFixed(6)}, ${ll.lon.toFixed(6)}`); set('ap-alt', `${d.alt.toFixed(0)} m`); set('ap-bat', `${bat.toFixed(0)} %`);
-    set('ap-mode', S.nav === 'gnss' ? 'GPS' : 'SLAM'); set('ap-link', wifiUp ? 'Wi-Fi' : S.lora ? 'LoRa' : '—');
-    $('ap-banner').className = 'banner ' + (!S.gps ? 'show' : ''); set('ap-banner', !S.gps ? `GPS lost — position from anchored SLAM, ±${Math.hypot(S.err.x, S.err.y).toFixed(1)} m` : '');
-    $('ap-voice').disabled = !wifiUp; set('ap-voice', wifiUp ? 'Hold to talk (Opus 32 kb/s)' : 'Voice needs Wi-Fi');
-    const pl = S.pins.slice(-4).reverse().map(p => { const q = P.enuToLL(SITES[S.scen][0], SITES[S.scen][1], p.est.x - HOME.x, HOME.y - p.est.y); return `<li><b class="${p.pr === 'CRITICAL' ? 'crit' : ''}">P${p.no}</b> ${esc(p.type)} · ${esc(p.conf)}<span>${q.lat.toFixed(5)}, ${q.lon.toFixed(5)} ±${p.unc.toFixed(1)} m · via ${p.via === 'wifi' ? 'Wi-Fi' : 'LoRa'}${p.n > 1 ? ' · ×' + p.n : ''}</span></li>`; }).join('') || '<li class="empty">No survivors reported yet.</li>';
-    if ($('ap-pins').dataset.h !== pl) { $('ap-pins').innerHTML = pl; $('ap-pins').dataset.h = pl; }
+    SAX.ops && SAX.ops.update();
     // infra diagram
     const L = (id, on, cls) => { const e = $(id); if (e) e.setAttribute('class', 'lk ' + (on ? cls : 'dead')); };
     L('lk-gnss', S.gps, 'gnss'); L('lk-wifi', wifiUp, 'wifi'); L('lk-lora1', S.lora, !wifiUp ? 'lora' : 'idle'); L('lk-lora2', S.lora, !wifiUp ? 'lora' : 'idle'); L('lk-app', true, 'wifi'); L('lk-cloud', false, 'idle');
-    set('in-drone', d.state === 'rtl' ? 'RTL' : S.nav === 'gnss' ? 'GNSS nav' : 'SLAM nav'); set('in-mode', modeName());
+    set('in-drone', d.state === 'idle' ? 'on ground' : d.state === 'rtl' ? 'RTL' : S.nav === 'gnss' ? 'GNSS nav' : 'SLAM nav'); set('in-mode', modeName());
   }
   function modeName() { return `${S.gps ? 'GPS on' : 'GPS off'} · ${S.wifi ? 'Wi-Fi on' : 'Wi-Fi off'} · ${S.lora ? 'LoRa on' : 'LoRa off'}`; }
   const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -335,5 +410,5 @@ window.SAX = window.SAX || {};
     uiT += dt; if (uiT > 0.2) { uiT = 0; ui(); }
   }
 
-  SAX.sim = { reset, S, modeName, start() { reset(); requestAnimationFrame(loop); }, HOME };
+  SAX.sim = { reset, S, modeName, cmd, start() { reset(); requestAnimationFrame(loop); }, HOME, SITES, fmtT, enuLL: (x, y) => P.enuToLL(SITES[S.scen][0], SITES[S.scen][1], x - HOME.x, HOME.y - y) };
 })();

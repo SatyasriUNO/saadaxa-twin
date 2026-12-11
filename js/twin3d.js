@@ -29,7 +29,10 @@ SAX.Twin3D = function (host, onPick) {
   const alu = M(0x9aa3aa, { metalness: 0.8, roughness: 0.3 });
   [cf, cfL, alu].forEach(m => { m.userData.fade = true; });
   const shellM = M(0x30363b, { roughness: 0.6, side: T.DoubleSide }); shellM.userData.shell = true;
-  const plateM = M(0x262a2e, { roughness: 0.45, metalness: 0.3 }); plateM.userData.shell = true;
+  const PB = SAX.Parts3D(T, M);
+  const plateM = M(0xffffff, { map: PB.cfTex, roughness: 0.4, metalness: 0.3 }); plateM.userData.shell = true;
+  const cfArm = PB.cf;
+  const podTexM = M(0xffffff, { map: PB.podTex, roughness: 0.6, side: T.DoubleSide }); podTexM.userData.shell = true;
 
   const root = new T.Group(); scene.add(root);
   const groups = {};   // pid -> {grp, base:Vector3, ex:Vector3}
@@ -47,14 +50,14 @@ SAX.Twin3D = function (host, onPick) {
   frame.add(hexPlate(0.125, 0.018), hexPlate(0.135, -0.018));
   for (let i = 0; i < 6; i++) {
     const a = ang(i), d = new T.Vector3(Math.cos(a), 0, Math.sin(a));
-    frame.add(cyl(d.clone().multiplyScalar(0.07), d.clone().multiplyScalar(R - 0.02), 0.008, cf));
+    frame.add(cyl(d.clone().multiplyScalar(0.07), d.clone().multiplyScalar(R - 0.02), 0.008, cfArm));
     const j = box([0.036, 0.03, 0.03], cfL); j.position.copy(d.clone().multiplyScalar(0.165)); j.rotation.y = -a; frame.add(j);
     const s = cyl(new T.Vector3(Math.cos(a + 0.5) * 0.1, -0.018, Math.sin(a + 0.5) * 0.1), new T.Vector3(Math.cos(a + 0.5) * 0.1, 0.018, Math.sin(a + 0.5) * 0.1), 0.004, alu); frame.add(s);
   }
   // T-style landing gear (as in the CAD): one leg per side, triangular junction, long foot tube
   [1, -1].forEach(sd => {
     const top = new T.Vector3(0, -0.02, 0.09 * sd), foot = new T.Vector3(0, -0.36, 0.23 * sd);
-    frame.add(cyl(top, foot, 0.0075, cf));
+    frame.add(cyl(top, foot, 0.0075, cfArm));
     frame.add(cyl(new T.Vector3(-0.2, -0.375, 0.23 * sd), new T.Vector3(0.2, -0.375, 0.23 * sd), 0.009, cfL));
     const tri = box([0.07, 0.03, 0.02], cfL); tri.position.set(0, -0.36, 0.23 * sd); frame.add(tri);
   });
@@ -62,28 +65,21 @@ SAX.Twin3D = function (host, onPick) {
 
   /* ---- motors, props, ESCs ---- */
   const motors = new T.Group(), props = new T.Group(), escs = new T.Group();
-  const motorM = M(0x5ec8d8, { metalness: 0.55, roughness: 0.35 }), bellM = M(0xc9a26a, { metalness: 0.7, roughness: 0.3 });
-  const propBlade = [M(0xe9a3a8, { roughness: 0.35 }), M(0x9fd8c0, { roughness: 0.35 })];
   const propSpin = [];
   for (let i = 0; i < 6; i++) {
     const a = ang(i), x = Math.cos(a) * R, z = Math.sin(a) * R;
-    const mt = new T.Group();
-    const can = new T.Mesh(new T.CylinderGeometry(0.023, 0.023, 0.03, 24), motorM); can.position.y = 0.03; mt.add(can);
-    const base = new T.Mesh(new T.CylinderGeometry(0.024, 0.026, 0.01, 24), bellM); base.position.y = 0.011; mt.add(base);
-    const mount = box([0.05, 0.008, 0.05], alu, [0, 0.0, 0]); mt.add(mount);
+    const mt = PB.motor(); mt.rotation.y = -a;
     mt.position.set(x, 0, z); mt.userData.dir = new T.Vector3(Math.cos(a), 0, Math.sin(a)); motors.add(mt);
-    const pr = new T.Group(); pr.position.set(x, 0.066, z);
-    const bladeL = SAX.FRAME.propIn * 0.0254;
-    const bl = new T.Mesh(new T.BoxGeometry(bladeL, 0.003, 0.03), propBlade[i % 2]); bl.rotation.x = 0.08 * (i % 2 ? 1 : -1); pr.add(bl);
-    const hub = new T.Mesh(new T.CylinderGeometry(0.01, 0.01, 0.012, 12), alu); pr.add(hub);
-    pr.userData.dirSpin = i % 2 ? 1 : -1; propSpin.push(pr); props.add(pr);
-    const e = box([0.06, 0.012, 0.026], M(0x24292e)); e.position.set(Math.cos(a) * 0.235, -0.016, Math.sin(a) * 0.235); e.rotation.y = -a; e.userData.dir = new T.Vector3(Math.cos(a), 0, Math.sin(a)); escs.add(e);
+    const dirSpin = i % 2 ? 1 : -1;
+    const pr = PB.prop(dirSpin); pr.position.set(x, 0.06, z);
+    pr.userData.dirSpin = dirSpin; propSpin.push(pr); props.add(pr);
+    const e = PB.esc(); e.position.set(Math.cos(a) * 0.235, -0.016, Math.sin(a) * 0.235); e.rotation.y = -a; e.userData.dir = new T.Vector3(Math.cos(a), 0, Math.sin(a)); escs.add(e);
   }
   reg('motor', motors); reg('prop', props, new T.Vector3(0, 0.16, 0)); reg('esc', escs);
 
   /* ---- covered payload pod: shell + divider deck ---- */
   const pod = new T.Group();
-  const shell = edges(new T.Mesh(new T.BoxGeometry(0.26, 0.16, 0.15), shellM), 0x7c8a94); shell.position.y = -0.13; pod.add(shell);
+  const shell = edges(new T.Mesh(new T.BoxGeometry(0.26, 0.16, 0.15), [shellM, shellM, shellM, shellM, podTexM, podTexM]), 0x7c8a94); shell.position.y = -0.13; pod.add(shell);
   const divider = box([0.25, 0.004, 0.14], plateM, [0, -0.135, 0]); pod.add(divider);
   const shelf = box([0.24, 0.004, 0.13], M(0x3b434a), [0, -0.055, 0]); pod.add(shelf);
   const lip = edges(box([0.27, 0.01, 0.16], cfL, [0, -0.048, 0])); pod.add(lip);
@@ -100,7 +96,10 @@ SAX.Twin3D = function (host, onPick) {
     const grp = new T.Group(), col = new T.Color(p.col || '#777');
     const mat = M(col, { roughness: p.g === 'batt' ? 0.7 : 0.45 });
     let mesh;
-    if (p.shape === 'puck') {
+    const bk = (p.id === 'battA' || p.id === 'battB') ? 'batt' : p.id;
+    if (typeof PB[bk] === 'function' && bk !== 'motor' && bk !== 'prop' && bk !== 'esc') {
+      mesh = PB[bk]();
+    } else if (p.shape === 'puck') {
       mesh = new T.Mesh(new T.CylinderGeometry(0.04, 0.042, 0.018, 28), mat);
       grp.add(cyl(new T.Vector3(0, -0.115, 0), new T.Vector3(0, -0.005, 0), 0.004, alu));
     } else if (p.shape === 'd435') {
@@ -131,7 +130,7 @@ SAX.Twin3D = function (host, onPick) {
       if (p.g === 'batt') { mesh.add(box([0.12, 0.002, 0.066], M(0x1d1f22), [0, 0.03, 0])); }
       if (p.id === 'pi') { mesh.add(box([0.04, 0.012, 0.04], M(0x8c9196, { metalness: 0.8 }), [0.005, 0.016, 0])); }
     }
-    edges(mesh, 0x111417); grp.add(mesh);
+    if (mesh.isMesh && !Array.isArray(mesh.material)) edges(mesh, 0x111417); grp.add(mesh);
     grp.position.set(p.pos[0], p.pos[1], p.pos[2]);
     const sp = spread[p.g] || 1, gs = groupShift[p.g] || [0, 0, 0];
     const ex = new T.Vector3(p.pos[0] * (sp - 1) + gs[0], (p.g === 'deck' ? (p.pos[1] + 0.09) * 0.6 : 0) + gs[1], p.pos[2] * (sp - 1) + gs[2]);
@@ -165,7 +164,13 @@ SAX.Twin3D = function (host, onPick) {
   applyMode();
 
   function highlight(pid) {
-    Object.entries(groups).forEach(([k, v]) => v.grp.traverse(o => { if (o.isMesh && o.material.emissive) { if (!o.material.userData.own) { o.material = o.material.clone(); o.material.userData.own = true; mats.push(o.material); } o.material.emissive.setHex(k === pid ? 0x7a3300 : 0x000000); } }));
+    const own = m => { const c = m.clone(); mats.push(c); return c; };
+    Object.entries(groups).forEach(([k, v]) => v.grp.traverse(o => {
+      if (!o.isMesh) return;
+      if (!o.userData.ownMat) { o.material = Array.isArray(o.material) ? o.material.map(own) : own(o.material); o.userData.ownMat = true; }
+      (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { if (m.emissive) m.emissive.setHex(k === pid ? 0x7a3300 : 0x000000); });
+    }));
+    applyMode();
   }
 
   /* ---- picking ---- */
@@ -177,8 +182,9 @@ SAX.Twin3D = function (host, onPick) {
     const r = renderer.domElement.getBoundingClientRect();
     mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(mouse, camera);
-    const hits = ray.intersectObjects(root.children, true).filter(hh => hh.object.isMesh && !(hh.object.material.transparent && hh.object.material.opacity < 0.3));
-    if (mode === 'cutaway') for (let i = hits.length - 1; i >= 0; i--) { if (hits[i].object.material.userData.shell && hits[i].point.z > 0) hits.splice(i, 1); }
+    const m0 = o => Array.isArray(o.material) ? o.material[0] : o.material;
+    const hits = ray.intersectObjects(root.children, true).filter(hh => hh.object.isMesh && !(m0(hh.object).transparent && m0(hh.object).opacity < 0.3));
+    if (mode === 'cutaway') for (let i = hits.length - 1; i >= 0; i--) { if (m0(hits[i].object).userData.shell && hits[i].point.z > 0) hits.splice(i, 1); }
     const pid = hits.length ? hits[0].object.userData.pid : null;
     select(pid);
   });
@@ -214,6 +220,8 @@ SAX.Twin3D = function (host, onPick) {
     setSpin(s) { spin = s; },
     setCG(cg) { cgS.position.set(cg[0], cg[1], cg[2]); },
     select,
+    mode: () => mode,
+    projectAll() { const out = []; Object.keys(groups).forEach(pid => { const s = this.project(pid); if (s && s.z < 1) out.push(Object.assign({ pid }, s)); }); return out; },
     project(pid) {   // screen position of a part for the callout
       const v = groups[pid]; if (!v) return null;
       const bb = new T.Box3().setFromObject(v.grp); bb.getCenter(tmp); tmp.project(camera);

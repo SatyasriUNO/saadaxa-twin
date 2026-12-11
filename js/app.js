@@ -67,7 +67,11 @@
   let selected = null, twin = null;
   try {
     twin = SAX.Twin3D($('view3d'), pick);
-    twin.onFrame = () => { if (!selected) return; const s = twin.project(selected); if (s && s.z < 1) { const c = $('callout'); c.style.left = s.x + 'px'; c.style.top = s.y + 'px'; } };
+    const xl = $('xlabels'), names = Object.fromEntries(SAX.PARTS.map(p => [p.id, p.name.replace(' ×6', '')]));
+    twin.onFrame = () => {
+      if (twin.mode() === 'exploded') { const L = twin.projectAll(); const kept = []; xl.innerHTML = L.filter(l => names[l.pid] && l.pid !== 'wire' && l.pid !== 'damp').sort((a, b) => a.y - b.y).filter(l => { if (kept.some(k => Math.abs(k.y - l.y) < 24 && Math.abs(k.x - l.x) < 150)) return false; kept.push(l); return true; }).map(l => `<span style="left:${l.x.toFixed(0)}px;top:${l.y.toFixed(0)}px">${esc(names[l.pid])}</span>`).join(''); }
+      else if (xl.innerHTML) xl.innerHTML = '';
+      if (!selected) return; const s = twin.project(selected); if (s && s.z < 1) { const c = $('callout'); c.style.left = s.x + 'px'; c.style.top = s.y + 'px'; } };
   } catch (err) { $('view3d').insertAdjacentHTML('beforeend', `<p style="padding:60px 20px">3D view needs WebGL: ${esc(err.message)}</p>`); }
   $('vmodes').addEventListener('click', e => { const b = e.target.closest('[data-m]'); if (!b || !twin) return; [...$('vmodes').children].forEach(x => x.classList.toggle('on', x === b)); twin.setMode(b.dataset.m); });
   $('vviews').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b && twin) twin.view(b.dataset.v); });
@@ -186,10 +190,8 @@
   }
   ['gps', 'wifi', 'lora', 'truth', 'thermal'].forEach(n => { const el = $('tg-' + n); const fl = () => setTg(n, !el.classList.contains('on')); el.addEventListener('click', fl); el.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); fl(); } }); });
   $('spd').addEventListener('change', e => { SAX.S.speed = +e.target.value; });
-  $('b-pause').addEventListener('click', e => { SAX.S.running = !SAX.S.running; e.target.textContent = SAX.S.running ? 'Pause' : 'Resume'; });
+  $('b-pause').addEventListener('click', e => { SAX.S.running = !SAX.S.running; e.target.textContent = SAX.S.running ? 'Pause sim' : 'Resume sim'; });
   $('b-reset').addEventListener('click', () => SAX.sim.reset());
-  $('ap-rtl').addEventListener('click', () => { const d = SAX.S.d; if (d.state !== 'landed') { d.state = 'rtl'; SAX.S.rtlWhy = 'Operator RTL'; SAX.S.log.unshift({ kind: 'alert', msg: 'Operator pressed RTL in the app → command sent over the active link.' }); } });
-  $('ap-voice').addEventListener('click', () => { SAX.S.log.unshift({ kind: 'act', msg: 'Operator voice → Opus 32 kb/s over Wi-Fi → drone speaker (up to 95 dB).' }); });
 
   /* physics follows the selected scenario */
   SAX.drawPhysicsFor = k => {

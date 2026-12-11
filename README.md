@@ -6,7 +6,9 @@ Static website (no build step). Open `index.html` through any web server.
 - `index.html` — page layout and styles
 - `js/data.js` — every component (mass, power, position, source) and the six disaster scenarios. Edit masses here after weighing parts.
 - `js/physics.js` — all formulas (rotor momentum theory, optics, RealSense depth error, LoRa time-on-air and range, Planck/mixed pixel, ENU→WGS84)
-- `js/twin3d.js` — the 3D hexacopter (three.js r128)
+- `js/parts3d.js` — detailed 3D models of each component (Pi 5, Pixhawk, RealSense, Tattu packs, motors, props…)
+- `js/twin3d.js` — the 3D scene, view modes, picking (three.js r128)
+- `js/ops.js` — server twin (console, packets, database, health) and Android app twin
 - `js/sim.js` — live mission simulation shared by drone, server twin and app twin
 - `js/app.js` — buttons, sliders, charts, tables
 
