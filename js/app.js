@@ -39,7 +39,7 @@
       const ps = SAX.PARTS.filter(p => p.g === gk); if (!ps.length) return;
       rows += `<tr class="grp"><td colspan="8"><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${g.col};margin-right:8px"></i>${esc(g.name)}</td></tr>`;
       ps.forEach(p => {
-        const m = p.id === 'aid' ? (U.payload ?? 200) : p.m, mt = m * p.qty, pw = powerOf(p, st) * (p.p === 'hover' ? p.qty : p.qty);
+        const m = p.id === 'aid' ? p.m + (U.payload ?? 200) : p.m, mt = m * p.qty, pw = powerOf(p, st) * (p.p === 'hover' ? p.qty : p.qty);
         mSum += mt; pSum += pw;
         rows += `<tr class="part" data-id="${p.id}"><td><b>${esc(p.name)}</b></td><td>${esc(p.model)}</td><td class="r">${p.qty}</td><td class="r c-${p.conf}">${m} g</td><td class="r">${mt} g</td><td class="r">${pw ? pw.toFixed(1) + ' W' : '—'}</td><td>${esc(p.iface || '—')}</td><td style="color:var(--dim);font-size:14px">${esc(p.src)}</td></tr>`;
       });
@@ -54,7 +54,7 @@
   function pick(pid) {
     const p = SAX.PARTS.find(q => q.id === pid);
     if (!p) { $('pinfo').innerHTML = '<h3>Pick a part</h3><p>Click anything on the model to see its mass, power, interface and source.</p>'; $('callout').style.display = 'none'; return; }
-    const st = state(U.payload), m = p.id === 'aid' ? U.payload : p.m, pw = powerOf(p, st);
+    const st = state(U.payload), m = p.id === 'aid' ? p.m + U.payload : p.m, pw = powerOf(p, st);
     const conf = { ds: 'datasheet / store listing', est: 'engineering estimate', calc: 'calculated' }[p.conf];
     $('pinfo').innerHTML = `<h3>${esc(p.name)}</h3><p style="color:var(--ink)">${esc(p.model)}</p>
       <dl class="kv" style="margin-top:10px"><dt>Quantity</dt><dd>${p.qty}</dd><dt>Mass</dt><dd>${m} g${p.qty > 1 ? ' × ' + p.qty + ' = ' + m * p.qty + ' g' : ''}</dd>
@@ -91,6 +91,49 @@
   }
   $('t-pay').addEventListener('input', e => { U.payload = +e.target.value; SAX.S.payload = U.payload; $('t-payv').textContent = U.payload + ' g'; refresh(); });
   U.payload = 200;
+
+  /* ---------------- landing gear + Vivaldi sizing ---------------- */
+  const aidP = SAX.PARTS.find(q => q.id === 'aid'), vivP = SAX.PARTS.find(q => q.id === 'vivaldi');
+  function gearOut() {
+    const drop = SAX.FRAME.gear, ground = -0.02 - drop - 0.024, payBottom = aidP.pos[1] - aidP.size[1] / 2;
+    const clr = (payBottom - ground) * 1000, half = 0.09 + drop * 0.32, cg = P.totals({ payload: U.payload }).cg, hcg = cg[1] - ground;
+    const tip = Math.atan(half / hcg) * 180 / Math.PI;   // static tip-over angle sideways on a slope
+    $('g-out').innerHTML = `<div><small>Payload ground clearance</small><b class="${clr < 20 ? 'bad' : clr < 50 ? 'warn' : 'ok'}">${clr.toFixed(0)} mm</b></div><div><small>CG height above ground</small><b>${(hcg * 1000).toFixed(0)} mm</b></div><div><small>Skid track width</small><b>${(half * 2000).toFixed(0)} mm</b></div><div><small>Tip-over angle (side)</small><b class="${tip < 25 ? 'bad' : tip < 35 ? 'warn' : 'ok'}">${tip.toFixed(0)}°</b></div>`;
+  }
+  $('g-leg').addEventListener('input', e => { SAX.FRAME.gear = +e.target.value; $('g-legv').textContent = (SAX.FRAME.gear * 1000).toFixed(0) + ' mm'; twin && twin.setGear(SAX.FRAME.gear); gearOut(); });
+  $('g-legv').textContent = (SAX.FRAME.gear * 1000).toFixed(0) + ' mm';
+  function vivUpdate(rebuild) {
+    const V0 = SAX.VIV, r = P.vivaldi(V0.L, V0.H, V0.sub);
+    vivP.pos = [-0.135 - V0.L / 2, -0.08 - V0.H / 2, 0]; vivP.m = Math.round(r.mass);
+    vivP.model = `865 MHz end-fire, ${(V0.L * 1000).toFixed(0)}×${(V0.H * 1000).toFixed(0)} mm on ${r.sub.name}`;
+    $('v-Lv').textContent = (V0.L * 1000).toFixed(0) + ' mm'; $('v-Hv').textContent = (V0.H * 1000).toFixed(0) + ' mm';
+    const n = +$('lr-n').value, sens = SAX.LORA.sens[9], rW = P.range(22, 2.15, 2.15, sens, n, 10), rV = P.range(22, r.gain, 2.15, sens, n, 10);
+    $('v-out').innerHTML = `<div><small>Lowest usable frequency</small><b class="${r.ok ? 'ok' : 'bad'}">${(r.fLow / 1e6).toFixed(0)} MHz</b></div><div><small>Works at 865 MHz?</small><b class="${r.ok ? 'ok' : 'bad'}">${r.ok ? 'Yes' : 'No — too small'}</b></div><div><small>Gain (est.)</small><b>${r.gain.toFixed(1)} dBi</b></div><div><small>Mass</small><b>${r.mass.toFixed(0)} g</b></div><div style="grid-column:span 2"><small>LoRa range vs plain whip (n = ${n})</small><b class="${rV > rW ? 'ok' : 'bad'}">${(rV / 1000).toFixed(2)} km vs ${(rW / 1000).toFixed(2)} km</b></div>`;
+    const g = $('lr-g'); if (Math.abs(+g.value - r.gain) > 0.05) { g.value = r.gain.toFixed(1); $('lr-gv').textContent = (+g.value).toFixed(1) + ' dBi'; }
+    if (rebuild && twin) twin.rebuild('vivaldi');
+  }
+  ['v-L', 'v-H'].forEach(id => $(id).addEventListener('input', e => { SAX.VIV[id === 'v-L' ? 'L' : 'H'] = +e.target.value; vivUpdate(true); refresh(); }));
+  $('v-sub').addEventListener('change', e => { SAX.VIV.sub = e.target.value; vivUpdate(true); refresh(); });
+
+  /* ---------------- flight height, conditions, failures ---------------- */
+  function planOut() {
+    const S0 = SAX.S, sc = SAX.SCEN[S0.scen], h = SAX.sim.ALT(), sp = P.foot(h, SAX.SENS.lwir.hfov) * 0.8, mx = P.mixed(h, 1, 34, S0.night ? sc.amb - 6 : sc.amb);
+    const len = (S0.path || []).reduce((a, q, i, arr) => i ? a + Math.hypot(q.x - arr[i - 1].x, q.y - arr[i - 1].y) : a, 0);
+    const pxR = P.pxOn(h, SAX.SENS.rgb);
+    $('altv').textContent = h + ' m'; $('windv').textContent = `+${S0.windX} m/s (total ${sc.wind + S0.windX})`;
+    $('plan').innerHTML = `<div><small>LWIR swath / strip spacing</small><b>${P.foot(h, SAX.SENS.lwir.hfov).toFixed(0)} / ${sp.toFixed(0)} m</b></div><div><small>Person in RGB</small><b class="${pxR < 10 ? 'bad' : 'ok'}">${pxR.toFixed(0)} px</b></div><div><small>Thermal contrast ΔT</small><b class="${mx.dT > U.dTmin ? 'ok' : 'bad'}">${mx.dT >= 0 ? '+' : ''}${mx.dT.toFixed(1)} °C</b></div><div><small>Search path</small><b>${(len / 1000).toFixed(2)} km · ${(len / sc.speed / 60).toFixed(0)} min</b></div>${h > 120 ? '<div style="grid-column:span 2" class="bad">Above the 120 m DGCA limit</div>' : ''}`;
+  }
+  $('alt').addEventListener('input', e => { SAX.S.altSet = +e.target.value; if (SAX.S.d.state === 'idle') SAX.sim.reset(); planOut(); });
+  $('wind').addEventListener('input', e => { SAX.S.windX = +e.target.value; planOut(); });
+  $('tg-night').addEventListener('click', e => { const el = $('tg-night'), on = !el.classList.contains('on'); el.classList.toggle('on', on); el.setAttribute('aria-checked', on); SAX.S.night = on; planOut(); });
+  $('faults').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; SAX.sim.inject(b.dataset.f, b.dataset.i !== undefined ? +b.dataset.i : undefined); });
+  SAX.twinFault = f => { if (!twin) return; const S0 = SAX.S; twin.setFaults({ motors: f.motors, parts: [f.d435 && 'd435', f.lwir && 'lwir', f.servo && 'servo', f.packB && 'battB', S0.piDown > 0 && 'pi'].filter(Boolean) }); };
+  let lastPi = 0;
+  setInterval(() => {
+    const S0 = SAX.S; if (!S0.fault) return;
+    document.querySelectorAll('#faults [data-f]').forEach(b => { const k = b.dataset.f; b.classList.toggle('on', k === 'motor' ? S0.fault.motors.includes(+b.dataset.i) : k === 'pi' ? S0.piDown > 0 : !!S0.fault[k]); });
+    const pi = S0.piDown > 0 ? 1 : 0; if (pi !== lastPi) { lastPi = pi; SAX.twinFault(S0.fault); }
+  }, 300);
 
   /* ---------------- physics cards ---------------- */
   const bind = (id, key, fmt, after) => { const el = $(id), out = $(id + 'v'); const f = () => { if (key) U[key] = +el.value; if (out) out.textContent = fmt(+el.value); after && after(+el.value); }; el.addEventListener('input', () => { f(); refresh(); }); f(); return el; };
@@ -183,7 +226,7 @@
   /* ---------------- live controls ---------------- */
   $('scen-tabs').innerHTML = Object.entries(SAX.SCEN).map(([k, s]) => `<button class="btn${k === 'flood' ? ' on' : ''}" data-s="${k}">${esc(s.name)}</button>`).join('');
   $('scen-tabs').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (b) setScen(b.dataset.s); });
-  function setScen(k) { SAX.S.scen = k; [...$('scen-tabs').children].forEach(x => x.classList.toggle('on', x.dataset.s === k)); SAX.sim.reset(); }
+  function setScen(k) { SAX.S.scen = k; SAX.S.altSet = null; $('alt').value = SAX.SCEN[k].alt; [...$('scen-tabs').children].forEach(x => x.classList.toggle('on', x.dataset.s === k)); SAX.sim.reset(); planOut(); }
   function setTg(name, on) {
     const el = $('tg-' + name); el.classList.toggle('on', on); el.setAttribute('aria-checked', on);
     if (name === 'truth') U.truth = on; else if (name === 'thermal') U.thermal = on; else SAX.S[name] = on;
@@ -200,9 +243,11 @@
     setR('hv-el', s.elev); setR('hv-t', s.amb); setR('op-h', s.alt); setR('ir-h', s.alt); setR('ir-g', s.amb);
   };
 
-  function refresh() { updTotals(); renderTable(); drawHover(); drawOptics(); drawDepth(); drawLora(); drawIR(); drawEnu(); renderMissions(); }
+  function refresh() { updTotals(); gearOut(); renderTable(); drawHover(); drawOptics(); drawDepth(); drawLora(); drawIR(); drawEnu(); renderMissions(); }
   let rq = 0; const refreshSoon = () => { cancelAnimationFrame(rq); rq = requestAnimationFrame(refresh); };
+  vivUpdate(false);
   refresh();
   ['hv-fig', 'op-fig', 'dp-fig', 'lr-fig', 'ir-fig', 'en-fig'].forEach(id => new ResizeObserver(refreshSoon).observe($(id)));
   SAX.sim.start();
+  planOut();
 }

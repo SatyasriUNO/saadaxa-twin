@@ -54,13 +54,22 @@ SAX.Twin3D = function (host, onPick) {
     const j = box([0.036, 0.03, 0.03], cfL); j.position.copy(d.clone().multiplyScalar(0.165)); j.rotation.y = -a; frame.add(j);
     const s = cyl(new T.Vector3(Math.cos(a + 0.5) * 0.1, -0.018, Math.sin(a + 0.5) * 0.1), new T.Vector3(Math.cos(a + 0.5) * 0.1, 0.018, Math.sin(a + 0.5) * 0.1), 0.004, alu); frame.add(s);
   }
-  // T-style landing gear (as in the CAD): one leg per side, triangular junction, long foot tube
-  [1, -1].forEach(sd => {
-    const top = new T.Vector3(0, -0.02, 0.09 * sd), foot = new T.Vector3(0, -0.36, 0.23 * sd);
-    frame.add(cyl(top, foot, 0.0075, cfArm));
-    frame.add(cyl(new T.Vector3(-0.2, -0.375, 0.23 * sd), new T.Vector3(0.2, -0.375, 0.23 * sd), 0.009, cfL));
-    const tri = box([0.07, 0.03, 0.02], cfL); tri.position.set(0, -0.36, 0.23 * sd); frame.add(tri);
-  });
+  // T-style landing gear: one leg per side, triangular junction, long foot tube. Leg drop is a live parameter.
+  let gearG = null;
+  function buildGear(drop) {
+    if (gearG) frame.remove(gearG);
+    gearG = new T.Group();
+    const fy = -0.02 - drop, spread = 0.09 + drop * 0.32;
+    [1, -1].forEach(sd => {
+      gearG.add(cyl(new T.Vector3(0, -0.02, 0.09 * sd), new T.Vector3(0, fy, spread * sd), 0.0075, cfArm));
+      gearG.add(cyl(new T.Vector3(-0.2, fy - 0.015, spread * sd), new T.Vector3(0.2, fy - 0.015, spread * sd), 0.009, cfL));
+      const tri = box([0.07, 0.03, 0.02], cfL); tri.position.set(0, fy, spread * sd); gearG.add(tri);
+    });
+    gearG.traverse(o => { o.userData.pid = 'frame'; });
+    frame.add(gearG);
+    grid.position.y = fy - 0.024;
+  }
+  buildGear(SAX.FRAME.gear);
   reg('frame', frame);
 
   /* ---- motors, props, ESCs ---- */
@@ -163,12 +172,16 @@ SAX.Twin3D = function (host, onPick) {
   }
   applyMode();
 
+  const faults = { parts: new Set(), motors: new Set() };
   function highlight(pid) {
     const own = m => { const c = m.clone(); mats.push(c); return c; };
     Object.entries(groups).forEach(([k, v]) => v.grp.traverse(o => {
       if (!o.isMesh) return;
       if (!o.userData.ownMat) { o.material = Array.isArray(o.material) ? o.material.map(own) : own(o.material); o.userData.ownMat = true; }
-      (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { if (m.emissive) m.emissive.setHex(k === pid ? 0x7a3300 : 0x000000); });
+      // which motor arm does this mesh belong to? (motors / props / ESCs are indexed children)
+      let idx = -1; if (k === 'motor' || k === 'prop' || k === 'esc') { let q = o; while (q.parent && q.parent !== v.grp) q = q.parent; idx = v.grp.children.indexOf(q); }
+      const bad = faults.parts.has(k) || (idx >= 0 && faults.motors.has(idx));
+      (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { if (m.emissive) m.emissive.setHex(bad ? 0x9a0f08 : k === pid ? 0x7a3300 : (m.userData.baseE || 0)); });
     }));
     applyMode();
   }
@@ -205,7 +218,7 @@ SAX.Twin3D = function (host, onPick) {
     });
     if (groups.prop) groups.prop.grp.children.forEach((pr, i) => {
       const m = groups.motor.grp.children[i]; pr.position.x = m.position.x; pr.position.z = m.position.z;
-      if (spin && !matchMedia('(prefers-reduced-motion: reduce)').matches) pr.rotation.y += pr.userData.dirSpin * dt * 38;
+      if (spin && !faults.motors.has(i) && !matchMedia('(prefers-reduced-motion: reduce)').matches) pr.rotation.y += pr.userData.dirSpin * dt * 38;
     });
     controls.update();
     renderer.render(scene, camera);
@@ -219,6 +232,13 @@ SAX.Twin3D = function (host, onPick) {
     setMode(m) { mode = m; applyMode(); highlight(selected); },
     setSpin(s) { spin = s; },
     setCG(cg) { cgS.position.set(cg[0], cg[1], cg[2]); },
+    setGear(drop) { buildGear(drop); },
+    setFaults(f) { faults.parts = new Set(f.parts || []); faults.motors = new Set(f.motors || []); highlight(selected); },
+    rebuild(pid) {
+      const v = groups[pid], p = SAX.PARTS.find(q => q.id === pid); if (!v || !p || !PB[pid]) return;
+      v.grp.clear(); v.grp.add(PB[pid]()); v.grp.traverse(o => { o.userData.pid = pid; });
+      v.base.set(p.pos[0], p.pos[1], p.pos[2]); v.grp.position.copy(v.base); highlight(selected);
+    },
     select,
     mode: () => mode,
     projectAll() { const out = []; Object.keys(groups).forEach(pid => { const s = this.project(pid); if (s && s.z < 1) out.push(Object.assign({ pid }, s)); }); return out; },

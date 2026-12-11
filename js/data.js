@@ -5,7 +5,14 @@
    conf: 'ds' = datasheet / store listing, 'calc' = calculated here, 'est' = engineering estimate. */
 window.SAX = window.SAX || {};
 
-SAX.FRAME = { wheelbase: 0.680, armR: 0.340, propIn: 15, plateR: 0.125 };
+SAX.FRAME = { wheelbase: 0.680, armR: 0.340, propIn: 15, plateR: 0.125, gear: 0.44 };   // gear = leg drop below the lower plate (m)
+// Vivaldi antenna: L = taper length (along the beam), H = aperture height. Default = CAD size (120 × 100 mm).
+SAX.VIV = { L: 0.12, H: 0.10, sub: 'RO3010' };
+SAX.SUBSTRATES = {
+  FR4:    { name: 'FR-4', er: 4.4, t: 1.6, rho: 1.85, col: 0x3d7a3c },
+  RO4360: { name: 'Rogers RO4360G2', er: 6.15, t: 1.524, rho: 2.16, col: 0xb8956a },
+  RO3010: { name: 'Rogers RO3010', er: 10.2, t: 1.27, rho: 2.8, col: 0xe6dfcd }
+};
 
 SAX.GROUPS = {
   frame:  { name: 'Airframe & propulsion', col: '#7d8a91' },
@@ -85,17 +92,18 @@ SAX.PARTS = [
   { id:'luna', g:'under', name:'Downward rangefinder', model:'Benewake TF-Luna (0.2–8 m)', qty:1, m:5, p:0.35, conf:'ds',
     src:'Budget #14', pos:[-0.075,-0.218,-0.04], size:[0.035,0.012,0.021], col:'#2b4c7e', iface:'I2C/UART → Pixhawk' },
   { id:'servo', g:'under', name:'Release servo', model:'Metal-gear high-torque servo (MG996R class)', qty:1, m:55, p:0.2, conf:'est',
-    src:'Budget #22 / Patent Fig. 14', pos:[0,-0.228,0], size:[0.04,0.02,0.02], col:'#20232a', iface:'PWM 50 Hz from Pi 5 GPIO',
-    note:'Sits on the vertical CG axis so releasing the kit does not tilt the drone.' },
-  { id:'hook', g:'under', name:'Aid hook + quick-release latch', model:'Spring-gate hook, 3D-printed latch, ≥500 g', qty:1, m:40, p:0, conf:'est',
-    src:'Budget #22 / Patent Fig. 14', pos:[0,-0.26,0], size:[0.02,0.04,0.02], col:'#9aa6ad', shape:'hook', iface:'—' },
+    src:'Budget #22 · geometry from SAADAXA_Hexacopter_Detailed.step', pos:[-0.030,-0.2295,0], size:[0.05,0.038,0.058], col:'#20232a', iface:'PWM 50 Hz from Pi 5 GPIO',
+    note:'Underslung servo actuator housing, circuit cover and output shaft, taken from the STEP file. Drives the quick-release latch.' },
+  { id:'hook', g:'under', name:'Quick-release latch + locking hook', model:'Latch frame, pivot pin, locking hook, 4 mounting bushes (STEP)', qty:1, m:60, p:0, conf:'est',
+    src:'Budget #22 · geometry from SAADAXA_Hexacopter_Detailed.step', pos:[0,-0.2765,0], size:[0.064,0.022,0.08], col:'#9aa6ad', shape:'hook', iface:'Servo output shaft',
+    note:'The latch rotates on its pivot pin; the locking hook holds the medical container lid until the servo opens it.' },
   { id:'spk', g:'under', name:'Loudspeaker', model:'Weatherised speaker, up to 95 dB SPL', qty:1, m:45, p:1, conf:'est',
-    src:'Budget #23 / Patent claim 7', pos:[-0.02,-0.218,0], size:[0.04,0.012,0.04], col:'#151515', shape:'disc', iface:'From Class-D amp' },
+    src:'Budget #23 / Patent claim 7', pos:[0.035,-0.218,-0.052], size:[0.04,0.012,0.04], col:'#151515', shape:'disc', iface:'From Class-D amp' },
 
   // ---------- comms ----------
-  { id:'vivaldi', g:'comms', name:'Vivaldi tapered-slot antenna', model:'865 MHz end-fire PCB, 200×180×1 mm', qty:1, m:70, p:0, conf:'calc',
-    src:'Patent claims 1, 3 + budget #20', pos:[-0.235,-0.15,0], size:[0.20,0.18,0.002], col:'#2f6b3a', shape:'vivaldi',
-    iface:'SMA ← RYLR998', note:'Mass calculated: 0.20×0.18 m × 1 mm FR-4 × 1.85 g/cm³ ≈ 67 g + SMA. Mounted at the rear, beam pointing back and down toward the launch point.' },
+  { id:'vivaldi', g:'comms', name:'Vivaldi tapered-slot antenna', model:'865 MHz end-fire PCB, 120×100 mm (CAD size)', qty:1, m:56, p:0, conf:'calc',
+    src:'Patent claims 1, 3 + budget #20', pos:[-0.195,-0.13,0], size:[0.12,0.10,0.002], col:'#2f6b3a', shape:'vivaldi',
+    iface:'SMA ← RYLR998', note:'Size from the STEP file (120 × 100 mm). Mass and gain are recalculated from the size and substrate you choose. Hangs from the rear wall of the pod; slot opens to the rear, tilted 15° down toward the launch point (vertical polarisation).' },
 
   // ---------- structure ----------
   { id:'pod', g:'struct', name:'Payload pod shell + 2 decks', model:'CF/PETG enclosure 260×150×160 mm, divider deck', qty:1, m:320, p:0, conf:'est',
@@ -106,8 +114,9 @@ SAX.PARTS = [
     src:'Budget #8, #24', pos:[0,-0.08,0], iface:'—' },
 
   // ---------- payload ----------
-  { id:'aid', g:'load', name:'Aid kit (droppable)', model:'First-aid / water pouch / radio', qty:1, m:200, p:0, conf:'est',
-    src:'NIDAR RescueSwarm: 200 g aid drop (adjustable to 500 g)', pos:[0,-0.30,0], size:[0.10,0.05,0.07], col:'#d94b40', iface:'Hook' }
+  { id:'aid', g:'load', name:'Medical payload container', model:'Container 112×90×96 mm + lid, 4 captive screws, ID panel (STEP) — contents set by the payload slider', qty:1, m:130, p:0, conf:'est',
+    src:'Geometry from SAADAXA_Hexacopter_Detailed.step · contents: NIDAR 200 g aid drop', pos:[0,-0.3385,0], size:[0.09,0.096,0.112], col:'#d94b40', iface:'Locking hook',
+    note:'130 g is the empty container estimate; the aid contents are added from the payload slider. The whole container drops when the latch opens.' }
 ];
 
 /* Sensor optics used by the physics + mission engines */

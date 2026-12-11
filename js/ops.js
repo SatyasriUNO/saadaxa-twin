@@ -55,7 +55,7 @@
   }
 
   /* ================= APP TWIN ================= */
-  let apView = 'map', seenNotif = 0, huT = 0, unread = 0;
+  let apView = 'map', seenNotif = 0, seenAlert = 0, huT = 0, unread = 0;
   $('bnav').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (!b) return; apView = b.dataset.v; [...$('bnav').children].forEach(x => x.classList.toggle('on', x === b)); document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + apView)); if (apView === 'surv') unread = 0; update(true); });
   document.querySelector('.scr').addEventListener('click', e => {
     const b = e.target.closest('[data-cmd]'); if (!b || b.disabled) return;
@@ -65,17 +65,22 @@
   $('ap-cam').addEventListener('click', e => { const b = e.target.closest('[data-cam]'); if (!b) return; const th = b.dataset.cam === 'lwir'; [...$('ap-cam').children].forEach(x => x.classList.toggle('on', x === b)); const tg = $('tg-thermal'); if (tg.classList.contains('on') !== th) tg.click(); });
 
   function renderApp() {
-    const s = S(), d = s.d, sc = SAX.SCEN[s.scen], bat = clamp(s.batWh / (444 * 0.8) * 100, 0, 100);
-    const wifiUp = s.link === 'wifi' && s.rssi > -90, est = { x: d.x + s.err.x, y: d.y + s.err.y }, ll = SAX.sim.enuLL(est.x, est.y);
+    const s = S(), d = s.d, sc = SAX.SCEN[s.scen], bat = clamp(s.batWh / s.batMax * 100, 0, 100);
+    const wifiUp = SAX.linkW(), est = { x: d.x + s.err.x, y: d.y + s.err.y }, ll = SAX.sim.enuLL(est.x, est.y);
     const now = new Date(); $('ap-clock').textContent = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    const stTxt = { idle: 'Ready', preflight: 'Pre-flight', takeoff: 'Take-off', survey: 'Searching', loiter: 'On target', hold: 'Paused', rtl: 'Returning', landed: 'Landed' }[d.state];
-    $('ap-state').textContent = stTxt; $('ap-state').className = 'chip ' + ({ rtl: 'warn', hold: 'warn', landed: 'dim', idle: 'dim' }[d.state] || 'ok');
+    const stTxt = { idle: 'Ready', crash: 'FALLING', crashed: 'Crashed', preflight: 'Pre-flight', takeoff: 'Take-off', survey: 'Searching', loiter: 'On target', hold: 'Paused', rtl: 'Returning', landed: 'Landed' }[d.state];
+    $('ap-state').textContent = stTxt; $('ap-state').className = 'chip ' + ({ rtl: 'warn', hold: 'warn', landed: 'dim', idle: 'dim', crash: 'bad', crashed: 'bad' }[d.state] || 'ok');
     $('ap-net').textContent = wifiUp ? 'Wi-Fi' : s.lora ? 'LoRa' : 'No link'; $('ap-net').className = wifiUp ? 'ok' : s.lora ? 'warn' : 'bad';
     $('ap-banner').className = 'banner ' + (!s.gps && d.state !== 'idle' ? 'show' : ''); $('ap-banner').textContent = !s.gps ? `GPS lost — anchored SLAM, ±${Math.hypot(s.err.x, s.err.y).toFixed(1)} m` : '';
     // heads-up notification for new survivor pins
     if (s.notif.length > seenNotif) {
       const n = s.notif[s.notif.length - 1]; seenNotif = s.notif.length; if (apView !== 'surv') unread++;
       $('ap-hu').innerHTML = `<i class="${n.pr === 'CRITICAL' ? 'crit' : ''}"></i><div><b>Survivor P${n.no} · ${n.pr}</b><span>${esc(n.type)} · ${esc(n.conf)} · ±${n.unc.toFixed(1)} m</span></div>`;
+      $('ap-hu').classList.add('show'); huT = performance.now();
+    }
+    if (s.alerts.length > seenAlert) {
+      const a = s.alerts[s.alerts.length - 1]; seenAlert = s.alerts.length;
+      $('ap-hu').innerHTML = `<i class="${a.sev === 'ok' ? '' : 'crit'}" style="${a.sev === 'warn' ? 'background:var(--lora)' : a.sev === 'ok' ? 'background:var(--ok)' : ''}"></i><div><b>${a.sev === 'ok' ? 'Recovered' : 'Drone alert'}</b><span>${esc(a.text)}</span></div>`;
       $('ap-hu').classList.add('show'); huT = performance.now();
     }
     if (performance.now() - huT > 4500) $('ap-hu').classList.remove('show');
@@ -98,8 +103,8 @@
     const pw = s.pw;
     $('dr-batbar').style.width = bat.toFixed(0) + '%'; $('dr-batbar').style.background = bat < 20 ? 'var(--bad)' : bat < 40 ? 'var(--lora)' : 'var(--ok)';
     $('dr-bat').textContent = `${bat.toFixed(0)} % · ${pw ? (s.batWh / pw.P * 60).toFixed(0) : '–'} min`;
-    $('dr-kv').innerHTML = [['State', stTxt], ['Power', pw ? pw.P.toFixed(0) + ' W' : '–'], ['Mass', pw ? pw.m.toFixed(2) + ' kg' : '–'], ['Navigation', s.nav === 'gnss' ? 'RTK GNSS' : `SLAM ±${Math.hypot(s.err.x, s.err.y).toFixed(1)} m`], ['Wi-Fi', s.wifi ? s.rssi.toFixed(0) + ' dBm' : 'off'], ['LoRa', s.lora ? s.lrssi.toFixed(0) + ' dBm' : 'off'], ['Aid kit', d.dropped ? 'released' : `${s.payload} g on hook`], ['Pi 5', `${s.cpu.toFixed(0)} % · ${s.temp.toFixed(0)} °C`]].map(k => `<div><small>${k[0]}</small><b>${esc(k[1])}</b></div>`).join('');
-    const flying = !['idle', 'landed', 'preflight'].includes(d.state);
+    $('dr-kv').innerHTML = [['State', stTxt], ['Power', pw ? pw.P.toFixed(0) + ' W' : '–'], ['Mass', pw ? pw.m.toFixed(2) + ' kg' : '–'], ['Navigation', s.nav === 'gnss' ? 'RTK GNSS' : `SLAM ±${Math.hypot(s.err.x, s.err.y).toFixed(1)} m`], ['Wi-Fi', s.wifi ? s.rssi.toFixed(0) + ' dBm' : 'off'], ['LoRa', s.lora ? s.lrssi.toFixed(0) + ' dBm' : 'off'], ['Payload', d.dropped ? 'released' : `${130 + s.payload} g on latch`], ['Pi 5', s.piDown > 0 ? `rebooting ${s.piDown.toFixed(0)} s` : `${s.cpu.toFixed(0)} % · ${s.temp.toFixed(0)} °C`], ['Motors', `${6 - s.fault.motors.length}/6 OK${s.fault.motors.length ? ' (#' + s.fault.motors.map(x => x + 1).join(', #') + ' failed)' : ''}`], ['Faults', [s.fault.d435 && 'RealSense', s.fault.lwir && 'LWIR', s.fault.servo && 'servo', s.fault.packB && 'pack B', s.piDown > 0 && 'Pi 5'].filter(Boolean).join(', ') || 'none']].map(k => `<div><small>${k[0]}</small><b>${esc(k[1])}</b></div>`).join('');
+    const flying = !['idle', 'landed', 'preflight', 'crash', 'crashed'].includes(d.state);
     $('dr-start').disabled = d.state !== 'idle'; $('dr-pause').disabled = !(d.state === 'survey' || d.state === 'loiter'); $('dr-resume').disabled = d.state !== 'hold';
     $('dr-rtl').disabled = !flying || d.state === 'rtl'; $('dr-drop').disabled = !flying || d.dropped;
   }
@@ -111,7 +116,7 @@
     if (svTab === 'db' || force) renderDB();
     if (svTab === 'hl') renderHealth();
     renderApp();
-    const d = S().d; $('b-start').disabled = d.state !== 'idle'; $('b-start').textContent = d.state === 'idle' ? 'Start mission' : d.state === 'preflight' ? 'Pre-flight…' : 'Mission running';
+    const d = S().d; $('b-start').disabled = d.state !== 'idle'; $('b-start').textContent = d.state === 'idle' ? 'Start mission' : d.state === 'preflight' ? 'Pre-flight…' : d.state === 'crashed' ? 'Crashed — press Reset' : d.state === 'landed' ? 'Landed — press Reset' : 'Mission running';
     $('sv-up').textContent = `uptime ${fmtT(S().t)} · ${S().con.length} log lines`;
   }
   $('b-start').addEventListener('click', () => SAX.sim.cmd('start'));

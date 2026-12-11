@@ -65,7 +65,9 @@ button,select,input{font:inherit;color:inherit}
 .big{font:600 clamp(26px,3vw,34px)/1 "IBM Plex Mono",monospace}
 .tot{display:grid;grid-template-columns:1fr 1fr;gap:10px}.tot .lab{font-size:13px;color:var(--dim)}
 .cgbar{height:8px;background:var(--pn2);border-radius:4px;position:relative;margin-top:6px}.cgbar i{position:absolute;top:-3px;width:3px;height:14px;background:var(--acc);left:50%}
-#pinfo h3{color:var(--acc)}#pinfo .src{font-size:13px;color:var(--mut);margin-top:6px}
+#pinfo h3{color:var(--acc)}
+.sl{display:block;margin-top:10px;font-size:14px;color:var(--dim)}.sl span{float:right;color:var(--ink)}.sl input[type=range]{width:100%}.sl select{width:100%;min-height:36px;margin-top:4px;background:var(--pn2);border:1px solid var(--ln);border-radius:6px;padding:4px 8px}
+.mini{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}.mini div{background:var(--pn2);border-radius:8px;padding:5px 8px}.mini small{display:block;font-size:12px;color:var(--dim)}.mini b{font:500 14px "IBM Plex Mono",monospace}#pinfo .src{font-size:13px;color:var(--mut);margin-top:6px}
 .legend{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:13px;color:var(--dim)}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 @media(max-width:980px){.tw{grid-template-columns:1fr}.viewer{height:58vh}}
 </style>
@@ -95,6 +97,15 @@ button,select,input{font:inherit;color:inherit}
         <div class="cgbar"><i id="t-cgx"></i></div>
         <label style="display:block;margin-top:12px;font-size:14px;color:var(--dim)">Aid payload <span class="num" id="t-payv" style="float:right;color:var(--ink)">200 g</span>
           <input type="range" id="t-pay" min="0" max="500" step="50" value="200" style="width:100%"></label>
+      </div>
+      <div class="card">
+        <h3 style="font-size:16px">Landing gear and Vivaldi size</h3>
+        <label class="sl">Landing-gear leg drop <span class="num" id="g-legv"></span><input type="range" id="g-leg" min="0.30" max="0.55" step="0.01" value="0.44"></label>
+        <div class="mini" id="g-out"></div>
+        <label class="sl">Vivaldi length (beam axis) <span class="num" id="v-Lv"></span><input type="range" id="v-L" min="0.06" max="0.22" step="0.01" value="0.12"></label>
+        <label class="sl">Vivaldi height (aperture) <span class="num" id="v-Hv"></span><input type="range" id="v-H" min="0.06" max="0.20" step="0.01" value="0.10"></label>
+        <label class="sl">Board material<select id="v-sub"><option value="RO3010" selected>Rogers RO3010 (εr 10.2)</option><option value="RO4360">Rogers RO4360G2 (εr 6.15)</option><option value="FR4">FR-4 (εr 4.4)</option></select></label>
+        <div class="mini" id="v-out"></div>
       </div>
       <div class="card" id="pinfo"><h3>Pick a part</h3><p>Click anything on the model: motors, the pod, either battery, the RealSense, the LWIR camera, the Vivaldi antenna. Its mass, power, interface and where the number came from show here.</p></div>
     </div>
@@ -175,7 +186,7 @@ svg .gl{stroke:#232b30}svg .tk{fill:#7d8990;font:12px "IBM Plex Mono",monospace}
         <label>Payload <span id="lr-plv"></span><input type="range" id="lr-pl" min="10" max="240" step="2" value="24"></label>
         <label>Spreading factor<select id="lr-sf"><option>7</option><option>8</option><option selected>9</option><option>10</option><option>11</option><option>12</option></select></label>
         <label>Path-loss exponent n <span id="lr-nv"></span><input type="range" id="lr-n" min="2" max="4" step="0.1" value="3.3"></label>
-        <label>Vivaldi gain <span id="lr-gv"></span><input type="range" id="lr-g" min="4" max="7" step="0.5" value="5.5"></label>
+        <label>Vivaldi gain (from size) <span id="lr-gv"></span><input type="range" id="lr-g" min="-3" max="8" step="0.1" value="4.4"></label>
       </div>
       <div class="outs" id="lr-out"></div>
       <div class="fig"><svg id="lr-fig"></svg></div>
@@ -220,6 +231,9 @@ svg .gl{stroke:#232b30}svg .tk{fill:#7d8990;font:12px "IBM Plex Mono",monospace}
 .tg i{width:34px;height:18px;border-radius:9px;background:#3a454b;position:relative;transition:.2s}.tg i::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#cfd8dc;transition:.2s}
 .tg.on i{background:var(--c,var(--ok))}.tg.on i::after{left:18px}
 .btn.go{background:var(--acc);border-color:var(--acc);color:#1a0d02;font-weight:700}.btn:disabled{opacity:.5;cursor:default}
+.ctlgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:16px;margin-top:16px}.cbox{background:var(--pn);border:1px solid var(--ln);border-radius:14px;padding:12px 16px}.cbox h3{font-size:16px}
+.fbtn{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}.fbtn button{min-height:38px;border-radius:8px;border:1px solid #4a2a28;background:#241a1a;color:#ffc9c4;font-size:13px;cursor:pointer}.fbtn button.on{background:#7a1f18;border-color:var(--bad);color:#fff}.fbtn button.clr{border-color:var(--ln);background:var(--pn2);color:var(--ink)}
+@media(max-width:600px){.fbtn{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .live{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;margin-top:16px}
 .mapbox{position:relative;border:1px solid var(--ln);border-radius:14px;overflow:hidden;background:#0c0f11;aspect-ratio:3/2}
 .mapbox canvas{position:absolute;inset:0;width:100%;height:100%}
@@ -297,6 +311,24 @@ svg .gl{stroke:#232b30}svg .tk{fill:#7d8990;font:12px "IBM Plex Mono",monospace}
     <span class="tg" id="tg-thermal" style="--c:var(--acc)" role="switch" tabindex="0" aria-checked="false"><i></i>LWIR video</span>
     <label class="tg">Speed <select id="spd" style="background:transparent;border:0"><option value="4">4×</option><option value="8" selected>8×</option><option value="16">16×</option><option value="32">32×</option></select></label>
     <button class="btn" id="b-pause">Pause sim</button><button class="btn" id="b-reset">Reset</button>
+  </div>
+  <div class="ctlgrid">
+    <div class="cbox">
+      <h3>Flight height and conditions</h3>
+      <label class="sl">Survey altitude AGL <span class="num" id="altv"></span><input type="range" id="alt" min="10" max="120" step="5" value="30"></label>
+      <label class="sl">Extra wind <span class="num" id="windv"></span><input type="range" id="wind" min="0" max="12" step="1" value="0"></label>
+      <span class="tg" id="tg-night" style="--c:#6aa8ff;margin-top:10px" role="switch" tabindex="0" aria-checked="false"><i></i>Night</span>
+      <div class="mini" id="plan"></div>
+    </div>
+    <div class="cbox">
+      <h3>Inject a failure</h3>
+      <p style="font-size:13px;margin:2px 0 8px">Start the mission, then break something. The flight controller, server and app react the way the real system is designed to.</p>
+      <div class="fbtn" id="faults">
+        <button data-f="motor" data-i="0">Motor 1</button><button data-f="motor" data-i="1">Motor 2</button><button data-f="motor" data-i="2">Motor 3</button><button data-f="motor" data-i="3">Motor 4</button><button data-f="motor" data-i="4">Motor 5</button><button data-f="motor" data-i="5">Motor 6</button>
+        <button data-f="d435">RealSense</button><button data-f="lwir">LWIR camera</button><button data-f="pi">Pi 5 crash</button><button data-f="packB">Battery B</button><button data-f="servo">Release servo</button><button data-f="clear" class="clr">Clear faults</button>
+      </div>
+      <p style="font-size:13px;margin-top:8px">Tip: fail <b>motor 1</b> then <b>motor 4</b> (opposite) and the drone still flies as a quad. Fail <b>1</b> then <b>2</b> (neighbours) and it falls.</p>
+    </div>
   </div>
   <div class="live">
     <div>
@@ -440,6 +472,7 @@ svg .gl{stroke:#232b30}svg .tk{fill:#7d8990;font:12px "IBM Plex Mono",monospace}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 <script src="js/data.js"></script>
+<script src="js/cad_payload.js"></script>
 <script src="js/physics.js"></script>
 <script src="js/parts3d.js"></script>
 <script src="js/twin3d.js"></script>

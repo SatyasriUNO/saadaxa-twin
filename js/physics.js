@@ -22,7 +22,7 @@ window.SAX = window.SAX || {};
     const pay = opts.payload, parts = SAX.PARTS;
     let m = 0, mx = 0, my = 0, mz = 0, pw = 0, five = 0;
     for (const p of parts) {
-      const mass = (p.id === 'aid' ? pay : p.m) * p.qty / 1000;
+      const mass = (p.id === 'aid' ? (opts.dropped ? 0 : p.m + pay) : p.m) * p.qty / 1000;
       const [x, y, z] = P.partPos(p);
       m += mass; mx += mass * x; my += mass * y; mz += mass * z;
       if (typeof p.p === 'number') { pw += p.p * p.qty; if (P.FIVE_V.includes(p.id)) five += p.p * p.qty; }
@@ -42,6 +42,20 @@ window.SAX = window.SAX || {};
     return { T, A, Pi, Pe, total: Pe * n, vi, diskLoad: T / A };
   };
   P.endurance = (Wh, usable, watts) => Wh * usable / watts * 60;   // minutes
+
+  /* ---------- Vivaldi antenna sizing ----------
+     Lowest usable frequency: the slot mouth (≈0.8·H) must reach about half a guided wavelength:
+       f_low ≈ c / (2 · 0.8H · √ε_eff),  ε_eff ≈ (ε_r + 1) / 2
+     End-fire travelling-wave directivity estimate: D ≈ 8 · L / λ0  (est.; ~6.6 dBi for 200 mm, ~4.4 dBi for 120 mm at 865 MHz) */
+  P.vivaldi = (L, H, subKey, f = 865e6) => {
+    const sb = SAX.SUBSTRATES[subKey], eeff = (sb.er + 1) / 2, lam = c / f;
+    const fLow = c / (2 * 0.8 * H * Math.sqrt(eeff));
+    let gain = 10 * Math.log10(Math.max(1.64, 8 * L / lam));
+    const ok = fLow <= f * 0.97;
+    if (!ok) gain = Math.max(-3, gain - 20 * Math.log10(fLow / f) * 2);   // below cut-off: mismatch, poor radiation
+    const mass = L * H * sb.t / 1000 * 1e6 * sb.rho + 5 + 8;             // board + copper/SMA + struts (g)
+    return { fLow, gain, mass, ok, eeff, sub: sb };
+  };
 
   /* ---------- optics ---------- */
   P.foot = (alt, fovDeg) => 2 * alt * Math.tan(fovDeg * Math.PI / 360);
